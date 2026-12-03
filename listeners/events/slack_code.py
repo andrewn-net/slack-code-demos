@@ -22,6 +22,7 @@ from __future__ import annotations
 import asyncio
 import os
 from dataclasses import dataclass
+import logging
 from logging import Logger
 
 from slack_sdk.web.async_client import AsyncWebClient
@@ -43,6 +44,8 @@ from agent.render import (
 )
 from scenarios import load_scenario, is_seeded, route_scenario
 from thread_context import session_store
+
+_log = logging.getLogger("claude-ai-bot")
 
 
 def _scenario_for(channel_id: str, cfg: slackcode.SlackCodeConfig):
@@ -381,6 +384,79 @@ async def _publish_dashboard(client: AsyncWebClient, channel_id: str, scenario) 
         view_type="block_kit", view_key="dashboard", name="Dashboard",
         blocks=blocks,
     )
+
+
+# Code channels whose Code tab is a real GitHub PR: channel_id -> pr_url. Later
+# live edits leave the PR tab alone instead of stacking a diff beside it.
+_PR_TAB_CHANNELS: dict[str, str] = {}
+
+# TAB ORDER: Slack shows a code channel's tabs in the order they were first
+# created, and the PR tab should sit AFTER the Preview. On the scripted path
+# that's just publish order (see _run_session_body). On the live path the
+# Preview only exists once the artifact turn builds the page, so the session
+# parks the scenario here (channel_id -> scenario) before the turn;
+# _publish_html_diff pops it, publishes the Preview, then the PR tab. Popping
+# means only that FIRST publish places the PR tab; later edits see
+# _PR_TAB_CHANNELS instead.
+_PR_TAB_PENDING: dict[str, object] = {}
+
+
+def _wants_pr_tab(scenario) -> bool:
+    """Whether the scenario opts into a real PR tab (USE_PR_TABS and a REAL_PR_URL)."""
+    return bool(getattr(scenario, "USE_PR_TABS", False) and getattr(scenario, "REAL_PR_URL", None))
+
+
+async def _try_pr_tab(client: AsyncWebClient, channel_id: str, scenario) -> slackcode.SlackCodeResult | None:
+    """Show the scenario's real PR as the Code tab, if it opts in (USE_PR_TABS + REAL_PR_URL).
+
+    Returns the result when the PR tab landed, or None when the caller should publish
+    the diff instead (not opted in, github_not_connected, or any error; the reason is
+    audited, and posted in-channel with SLACK_CODE_VIEW_DEBUG)."""
+    pr_url = getattr(scenario, "REAL_PR_URL", None) if getattr(scenario, "USE_PR_TABS", False) else None
+    if not pr_url:
+        return None
+    # Tab label: the scenario's PR_TAB_NAME (setup writes the PR's title there), else "PR #n".
+    number = pr_url.rstrip("/").rsplit("/", 1)[-1]
+    result = await slackcode.set_pr_view(
+        client, channel_id, pr_url=pr_url,
+        view_key=slackcode.extract_pr_key(pr_url) or f"pr-{hash(pr_url) & 0xFFFF}",
+        name=getattr(scenario, "PR_TAB_NAME", None) or f"PR #{number}",
+    )
+    # Slack saves the view but returns ok + warning when it can't reach GitHub; the tab is empty then.
+    data = result.data or {}
+    not_connected = result.ok and "github_not_connected" in (
+        [data.get("warning")] + (data.get("response_metadata") or {}).get("warnings", []))
+    if result.ok and not not_connected:
+        _PR_TAB_CHANNELS[channel_id] = pr_url
+        _log.info("Published PR tab for %s", pr_url)
+        await audit_log(client, f":white_check_mark: PR tab published in <#{channel_id}> for {pr_url}.")
+        return result
+    reason = "github_not_connected" if not_connected else (result.error or "unknown error")
+    _log.warning("PR tab for %s didn't land (%s), falling back to diff", pr_url, reason)
+    await audit_log(client, f":rotating_light: PR tab didn't land in <#{channel_id}> for {pr_url}: "
+                            f"`{reason}`. Showing the diff instead.")
+    if (os.environ.get("SLACK_CODE_VIEW_DEBUG") or "").strip().lower() in {"1", "true", "yes", "on"}:
+        try:
+            await client.chat_postMessage(
+                channel=channel_id,
+                markdown_text=f":warning: _diagnostic_ — PR tab didn't land (`{reason}`); showing the diff.",
+            )
+        except Exception:  # noqa: BLE001 — diagnostics are best-effort
+            _log.warning("PR tab diagnostic post failed", exc_info=True)
+    return None
+
+
+async def _publish_code_view(
+    client: AsyncWebClient, channel_id: str, scenario, *, branch: str, patched: bool, faq: bool = False,
+    image: bool = False, slide: bool = False, page: dict | None = None,
+) -> slackcode.SlackCodeResult:
+    """Publish/refresh the Code tab: the scenario's real PR if it opts in and Slack
+    accepts it, otherwise the scripted diff."""
+    pr = await _try_pr_tab(client, channel_id, scenario)
+    if pr is not None:
+        return pr
+    return await _publish_diff(client, channel_id, scenario, branch=branch, patched=patched,
+                                faq=faq, image=image, slide=slide, page=page)
 
 
 async def _publish_diff(
@@ -1497,11 +1573,26 @@ async def _run_session_body(
         await _post_participant_beats(client, logger, code_channel_id, scenario, "arrival")
         # The Plan tab first: what Claude intends to do, from the origin thread.
         await _publish_plan(client, logger, code_channel_id, scenario)
-        result = await run_artifact_turn(
-            client=client, logger=logger, cfg=cfg, channel_id=code_channel_id,
-            task_text=task_text, first_turn=True, branch=artifact_branch,
-            seed_html=seed_html, seed_filename=seed_filename, user_id=user_id,
-        )
+        # A scenario that opts into PR tabs shows its real PR as the Code tab,
+        # placed AFTER the Preview. Don't publish it now (it would land first):
+        # park it for the artifact turn, which publishes Preview, then the PR
+        # (see _PR_TAB_PENDING and _publish_html_diff).
+        if _wants_pr_tab(scenario):
+            _PR_TAB_PENDING[code_channel_id] = scenario
+        try:
+            result = await run_artifact_turn(
+                client=client, logger=logger, cfg=cfg, channel_id=code_channel_id,
+                task_text=task_text, first_turn=True, branch=artifact_branch,
+                seed_html=seed_html, seed_filename=seed_filename, user_id=user_id,
+            )
+        finally:
+            # Always clear the parked entry (even if the turn raised) so it can't
+            # leak into a later edit. Still parked means the turn published no
+            # page (a Q&A reply or a failed build), so there's no Preview to
+            # follow: show the PR tab on its own.
+            pending = _PR_TAB_PENDING.pop(code_channel_id, None)
+        if pending is not None and not _stopped():
+            await _try_pr_tab(client, code_channel_id, pending)
         # ON_ARTIFACTS beat: react to the just-published Code/Preview (only when an
         # artifact actually landed — no phantom reaction to a failed build).
         if not _stopped() and result.artifact_present:
@@ -1580,11 +1671,20 @@ async def _run_session_body(
             pass
     if not _stopped():
         reported: list[tuple[str, object]] = []
-        diff_r = await _publish_diff(client, code_channel_id, scenario, branch=branch, patched=False)
-        reported.append(("diff", diff_r))
+        # Tab order is creation order: the scripted diff leads as before, but a
+        # real PR tab goes after the Preview. (If the PR tab doesn't land,
+        # _publish_code_view falls back to the diff, which then also sits after
+        # the Preview.)
+        code_first = "preview" not in artifacts or not _wants_pr_tab(scenario)
+        if code_first:
+            diff_r = await _publish_code_view(client, code_channel_id, scenario, branch=branch, patched=False)
+            reported.append(("code", diff_r))
         if "preview" in artifacts:
             prev_r = await _publish_preview(client, code_channel_id, scenario, patched=False)
             reported.append(("preview(html)", prev_r))
+        if not code_first:
+            diff_r = await _publish_code_view(client, code_channel_id, scenario, branch=branch, patched=False)
+            reported.append(("code", diff_r))
         if "dashboard" in artifacts:
             dash_r = await _publish_dashboard(client, code_channel_id, scenario)
             reported.append(("dashboard(block_kit)", dash_r))
@@ -2456,16 +2556,29 @@ async def _publish_html_diff(
     """Publish the Code (diff) + Preview (html) tabs for a regenerated artifact,
     SEQUENTIALLY (they share the channel's single agent_session_views array;
     concurrent setView calls race). The diff is incremental vs prev_html (full
-    all-additions when prev_html==""). Both are best-effort — a failure is logged
+    all-additions when prev_html=="").
+
+    PR tabs: in a channel already showing a real PR (_PR_TAB_CHANNELS) the diff
+    is skipped. When the session parked a PR tab (_PR_TAB_PENDING), the order
+    flips to Preview first, then the PR tab, with the diff only as a fallback
+    if the PR tab doesn't land. All are best-effort — a failure is logged
     + audited via _report_view_results, never fatal."""
     diff = unified_diff(shrink_data_uris(prev_html)[0], shrink_data_uris(new_html)[0], filename)
     reported: list[tuple[str, object]] = []
-    if diff:
+    # A parked PR tab (first publish only; popped so later edits don't re-place it).
+    pending = _PR_TAB_PENDING.pop(channel_id, None)
+
+    async def publish_diff() -> None:
         diff_r = await slackcode.set_view(
             client, channel_id,
             view_type="diff", content=diff, base_branch="main", head_branch=branch,
         )
         reported.append(("diff", diff_r))
+
+    if channel_id in _PR_TAB_CHANNELS:
+        diff = ""  # the Code tab is the real PR; don't stack a diff tab beside it
+    if diff and pending is None:
+        await publish_diff()  # no PR tab coming: the diff leads, as before
     # Preview: reuse the timeout/fallback ladder via a tiny shim scenario-free —
     # publish the html string directly with the same 15s bound.
     try:
@@ -2479,6 +2592,9 @@ async def _publish_html_diff(
     except asyncio.TimeoutError:
         prev_r = slackcode.SlackCodeResult(ok=False, error="timeout(15s)")
     reported.append(("preview(html)", prev_r))
+    # The PR tab goes after the Preview; if it doesn't land, the diff takes its place.
+    if pending is not None and await _try_pr_tab(client, channel_id, pending) is None and diff:
+        await publish_diff()
     await _report_view_results(client, logger, channel_id, reported)
 
 
