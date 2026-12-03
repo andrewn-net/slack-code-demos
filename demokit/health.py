@@ -129,4 +129,10 @@ def setup_checks(root: Path = ROOT) -> list[Check]:
     checks.append(Check("Slack CLI logged in", (Path.home() / ".slack" / "credentials.json").exists(), "slack login"))
     checks.append(Check("claude CLI installed", bool(shutil.which("claude")),
                         "install Claude Code (or set ANTHROPIC_API_KEY in .env)", warn=True))
+    # GitHub CLI check (optional — only needed for PR tabs). Imported here, not at
+    # the top: demokit.github imports Check from this module.
+    from demokit import github
+    gh_check = github.check_gh_cli_check()
+    checks.append(Check(gh_check.label, gh_check.ok,
+                        f"{gh_check.detail} (optional — only needed for PR tabs)" if not gh_check.ok else "", warn=True))
     return checks

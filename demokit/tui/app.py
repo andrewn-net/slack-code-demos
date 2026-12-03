@@ -29,14 +29,14 @@ from textual.widget import Widget
 from textual.widgets import Button, OptionList, RichLog, Rule, Static, TabbedContent, TabPane
 from textual.widgets.option_list import Option
 
-from demokit import actions, health, personas, routing, slack_links, state, trash
+from demokit import actions, github, health, personas, routing, slack_links, state, trash
 from demokit.bot import BotProcess, other_bot_pids
 from demokit.manifest import ROOT, Action, Demo, load_demos
 from demokit.tui import palette as pal
 from demokit.tui.banner import Banner
 from demokit.tui.screens import (
-    MUTED, BotSettingsScreen, CheckScreen, ConfirmScreen, DeleteScreen, DocScreen, MoreScreen, OutputScreen,
-    RecentlyDeletedScreen, RouteScreen, Tick, Toggle, link, open_external,
+    MUTED, BotSettingsScreen, CheckScreen, ConfirmScreen, DeleteScreen, DocScreen, GitHubSetupScreen, MoreScreen,
+    OutputScreen, RecentlyDeletedScreen, RouteScreen, Tick, Toggle, link, open_external,
 )
 
 SAMPLES = "__samples__"
@@ -107,6 +107,8 @@ class DemoApp(App):
         self._bot_stopping = False  # our own Stop/Restart — not a crash to report
         self._page_lock = asyncio.Lock()
         self._window: Size | None = None  # the latest size (App.size catches up a moment after a resize)
+        # Each demo's GitHub state, looked up once in the background (None while the lookup runs).
+        self._gh: dict[str, github.RepoState | None] = {}
 
     def get_theme_variable_defaults(self) -> dict[str, str]:
         # app.tcss is parsed before on_mount registers the theme; its $line, $muted, … come from here.
@@ -218,6 +220,7 @@ class DemoApp(App):
         self.demos = load_demos(self.root)
         if select is not None:
             self.selected = select
+        self._gh.clear()
         self._fill_list()
         self._compute_health()
 
@@ -359,6 +362,9 @@ class DemoApp(App):
             out.append(HorizontalGroup(*[link(f"{doc.label} {'›' if doc.path.endswith('.md') else '↗'}",
                                               name=f"doc:{i}") for i, doc in enumerate(d.docs)],
                                        classes="controls"))
+
+        # GitHub PR tabs section
+        out += self._github_widgets(d)
 
         if not d.example:
             out.append(Rule(classes="divider"))
@@ -515,6 +521,101 @@ class DemoApp(App):
                               "Press P to try other wording.", classes="caption"))
         return out
 
+    def _github_widgets(self, d: Demo) -> list[Widget]:
+        if d.example or not github.has_code(d):
+            return []
+        out: list[Widget] = [section("GitHub PR tab")]
+        if d.id not in self._gh:
+            self._gh[d.id] = None
+            self._look_up_github(d)
+        st = self._gh[d.id]
+        if st is None:
+            return out + [Static(Text("Checking GitHub…", style=MUTED), classes="caption")]
+        line, controls = Text(), []
+        if st.error:
+            line.append("○ ", style=MUTED).append(st.error, style=MUTED)
+        elif st.connected:
+            line.append("✓ ", style=f"bold {GOOD}").append("Connected to ").append(f"{st.owner}/{st.repo}", style="bold")
+            line.append(f" · PR #{st.pr_number}. The demo shows this PR instead of a scripted diff.", style=MUTED)
+            controls = [link("View PR ↗", name=f"url:{st.pr_url}"), link("Reset code…", name="gh:setup"),
+                        link("Disconnect", name="gh:disconnect")]
+        elif st.exists and st.pr_url:
+            line.append("● ", style=f"bold {WARN}").append(f"Found {st.owner}/{st.repo} with draft PR #{st.pr_number}")
+            line.append(", but the demo isn't using it yet.", style=MUTED)
+            controls = [Button("Connect", name="gh:connect", compact=True, variant="primary"),
+                        link("View PR ↗", name=f"url:{st.pr_url}"), link("Reset code…", name="gh:setup")]
+        elif st.exists:
+            line.append("● ", style=f"bold {WARN}").append(f"Found {st.owner}/{st.repo}")
+            line.append(" with no open PR for this demo.", style=MUTED)
+            controls = [Button("Create PR…", name="gh:setup", compact=True)]
+        else:
+            line.append("○ ", style=MUTED).append("No repo yet. ")
+            line.append("Optional: puts this demo's code in a real GitHub PR and shows that instead of "
+                        "the scripted diff.", style=MUTED)
+            controls = [Button("Create repo + PR…", name="gh:setup", compact=True)]
+        out.append(Static(line, classes="caption"))
+        if st.exists:
+            controls += [link("View repo ↗", name=f"url:{st.repo_url}"),
+                         link("Delete repo…", name="gh:delete", danger=True)]
+        controls.append(link("Check again", name="gh:refresh"))
+        out.append(HorizontalGroup(*controls, classes="controls"))
+        return out
+
+    @work(thread=True, group="github")
+    def _look_up_github(self, d: Demo) -> None:
+        st = github.lookup(d, root=self.root)
+        self.call_from_thread(self._github_seen, d.id, st)
+
+    def _github_seen(self, demo_id: str, st: github.RepoState) -> None:
+        self._gh[demo_id] = st
+        if self.selected == demo_id:
+            self.call_later(self._render_page)
+
+    def _refresh_github(self, d: Demo) -> None:
+        self._gh.pop(d.id, None)
+        self.call_later(self._render_page)
+
+    def _github_action(self, d: Demo, what: str) -> None:
+        st = self._gh.get(d.id)
+        if what == "refresh" or st is None:
+            self._refresh_github(d)
+        elif what == "setup":
+            def done(ok: bool | None) -> None:
+                if ok:
+                    self.record(f"GitHub PR tab on for “{d.name}”", style=GOOD)
+                self._refresh_github(d)
+            self.push_screen(GitHubSetupScreen(d, st), done)
+        elif what == "connect":
+            github.connect(d, st.pr_url, self.root)
+            self.record(f"Connected “{d.name}” to {st.pr_url}", style=GOOD)
+            self._refresh_github(d)
+        elif what == "disconnect":
+            github.disconnect(d, self.root)
+            self.record(f"Disconnected “{d.name}” from GitHub (the repo is still there)")
+            self._refresh_github(d)
+        elif what == "delete":
+            self.push_screen(ConfirmScreen(
+                f"Delete {st.owner}/{st.repo} on GitHub?",
+                "This deletes the repo and its PRs on GitHub for good, and turns the demo back to its scripted "
+                "diff. Other demos using this repo lose their PR tab too.",
+                "Delete repo", danger=True), lambda ok: ok and self._delete_repo(d, st))
+
+    @work(thread=True, group="github")
+    def _delete_repo(self, d: Demo, st: github.RepoState) -> None:
+        err = github.delete_repo(st.owner, st.repo)
+        if not err:
+            github.disconnect(d, self.root)
+
+        def done() -> None:
+            if err:
+                self.record(f"✗ Couldn't delete {st.owner}/{st.repo}: {err}", style=DANGER)
+                self.notify(err, severity="error", timeout=12)
+            else:
+                self.record(f"Deleted {st.owner}/{st.repo} on GitHub")
+                self.notify(f"Deleted {st.owner}/{st.repo}.")
+            self._refresh_github(d)
+        self.call_from_thread(done)
+
     # ---- buttons and keys -----------------------------------------------------
 
     @on(Button.Pressed)
@@ -532,6 +633,10 @@ class DemoApp(App):
             self._open_doc(d, int(arg))
         elif kind == "channel":
             self._open_channel(arg)
+        elif kind == "url":
+            open_external(arg)
+        elif kind == "gh" and d:
+            self._github_action(d, arg)
         elif name == "copy":
             self._copy_trigger()
         elif name == "delete":

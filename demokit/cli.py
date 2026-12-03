@@ -8,7 +8,7 @@ from __future__ import annotations
 import argparse
 import sys
 
-from demokit import actions, health, personas, routing, state, trash
+from demokit import actions, github, health, personas, routing, state, trash
 from demokit.manifest import Demo, load_demos
 
 
@@ -202,6 +202,62 @@ def cmd_persona(args) -> int:
     return 0
 
 
+def cmd_github(args) -> int:
+    """./demo github [check|setup|list]: the real repo + draft PR behind a demo's
+    PR tab (see demokit/github.py). With no subcommand it runs `check`."""
+    what = args.github_cmd or "check"
+
+    if what == "check":
+        status = github.check_gh_cli()
+        if not status.gh_installed:
+            print(f"[github] ✗ {github.INSTALL}")
+            return 1
+        print("[github] ✓ gh CLI installed")
+        if not status.authenticated:
+            print(f"[github] ✗ {github.SIGN_IN}")
+            return 1
+        print(f"[github] ✓ Signed in as {github.login() or 'unknown'}")
+        return 0
+
+    if what == "setup":
+        status = github.check_gh_cli()
+        if status.error:
+            sys.exit(f"[github] {status.error}")
+        demo = _find(load_demos(), args.id)
+        print(f"[github] Setting up the PR tab for: {demo.name}")
+        print("[github] This will:")
+        print("         1. Create the GitHub repo (or reuse it)")
+        print("         2. Push the demo's code and open a draft PR (or reset the existing one)")
+        print("         3. Point the scenario's PR tab at that PR")
+        print()
+        # github.create logs each step as it goes, so only the outcome is printed here.
+        result = github.setup_demo(demo, org=args.org)
+        if not result.ok:
+            print(f"\n[github] ✗ Setup failed: {result.error}")
+            return 1
+        print(f"\n[github] ✓ PR tab ready: {result.pr_url}")
+        print("[github] Next steps:")
+        print("         • Restart the bot if it's running: ./run.sh")
+        print(f"         • Post backstory: ./demo run {demo.id} post-backstory")
+        print("         • Trigger the demo in Slack")
+        return 0
+
+    # list
+    resources = github.list_github_resources(load_demos())
+    if not resources:
+        print("[github] No demos have a PR tab yet.")
+        print("[github] Run: ./demo github setup <demo-id> to set one up.")
+        return 0
+    print("Demos with GitHub PR tabs:\n")
+    for demo, repo_url, pr_url in resources:
+        print(f"  {demo.id}")
+        print(f"    Demo:  {demo.name}")
+        print(f"    Repo:  {repo_url}")
+        print(f"    PR:    {pr_url}")
+        print()
+    return 0
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="./demo", description="Manage your Slack Code demos. "
                                 "Run ./demo with no command for the terminal UI.")
@@ -243,6 +299,15 @@ def build_parser() -> argparse.ArgumentParser:
     n = psub.add_parser("new", help="create a persona from the Claude one")
     n.add_argument("name", help='e.g. "GitHub Copilot"')
     n.add_argument("--maker", required=True, help='who makes it, e.g. "GitHub"')
+    # GitHub: the optional real PR behind a demo's PR tab.
+    s = sub.add_parser("github", help="set up GitHub repos/PRs for PR tabs (check / setup / list)")
+    s.set_defaults(fn=cmd_github, github_cmd=None)
+    gsub = s.add_subparsers(dest="github_cmd", metavar="<check|setup|list>")
+    gsub.add_parser("check", help="check gh CLI installation and authentication (default)")
+    gsetup = gsub.add_parser("setup", help="create the repo + draft PR, turn on the PR tab")
+    gsetup.add_argument("id", help="demo id to set up")
+    gsetup.add_argument("--org", help="GitHub org to create it under (default: your own account)")
+    gsub.add_parser("list", help="list GitHub resources for all demos with PR tabs")
     return p
 
 

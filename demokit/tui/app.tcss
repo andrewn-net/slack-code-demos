@@ -468,3 +468,20 @@ Input {
 Input:focus {
     border: round $primary;
 }
+
+#owner-box {
+    height: auto;
+    margin-bottom: 1;
+}
+
+#owner-set {
+    border: none;
+    background: transparent;
+    padding: 0;
+    width: 100%;
+    height: auto;
+}
+
+#owner-set RadioButton {
+    background: transparent;
+}

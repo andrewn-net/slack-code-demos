@@ -52,12 +52,16 @@ CONTEXT_BAR_ICONS = frozenset(
 )
 
 # View-tab types (agents.conversations.setView).
-VIEW_TYPES = frozenset({"diff", "html", "block_kit", "canvas"})
+VIEW_TYPES = frozenset({"diff", "html", "block_kit", "canvas", "pull_request"})
 
 # The channel's view array (agent_session_views) holds AT MOST 5 view tabs across
 # all types (html/diff/block_kit/canvas). setView is an upsert on view_key, so
 # re-publishing an existing tab is free; only NET-NEW keys count toward the cap.
 MAX_VIEWS = 5
+
+# pull_request views have a separate limit: 10 per channel (doesn't count against
+# the 15-tab channel limit or the 5-view limit for other types).
+MAX_PR_VIEWS = 10
 
 # Runtime slash-command rules (agents.conversations.setCommands). Names carry NO
 # leading slash, are 1-31 chars, unique within our set, and must not collide with
@@ -250,6 +254,7 @@ async def set_properties(
     context_bar_items: list[dict[str, Any]] | None = None,
     summary_message: dict[str, str] | None = None,
     agent_resource: dict[str, Any] | None = None,
+    pr_status: str | None = None,
 ) -> SlackCodeResult:
     """Set code-channel properties (agents.conversations.setProperties).
 
@@ -261,6 +266,8 @@ async def set_properties(
         not only at archive.
       - agent_resource    → top-level agent_resource ({url, resource_type, title,
         provider}) for a session centered on an external (non-git) resource.
+      - pr_status         → code_channel.pr_status ("open"|"draft"|"merged"|"closed"|"blocked"|"")
+        to reflect the state of PR tabs in the channel. Empty string clears it.
     Only the blocks you pass are sent. `code_channel` fields are merged into one
     object so a single call can set the bar and the summary together.
     """
@@ -271,6 +278,12 @@ async def set_properties(
         code_channel["context_bar_items"] = clean
     if summary_message is not None:
         code_channel["summary_message"] = _clean_summary_message(summary_message)
+    if pr_status is not None:
+        # Validate pr_status (case-sensitive)
+        valid_statuses = {"open", "draft", "merged", "closed", "blocked", ""}
+        if pr_status not in valid_statuses:
+            return SlackCodeResult(ok=False, error=f"invalid_pr_status: must be one of {valid_statuses}")
+        code_channel["pr_status"] = pr_status
     if code_channel:
         params["code_channel"] = code_channel
     if agent_resource is not None:
@@ -286,6 +299,37 @@ async def set_context_bar(client: AsyncWebClient, channel_id: str, items: list[d
     items; invalid icons are dropped before sending.
     """
     return await set_properties(client, channel_id, context_bar_items=items)
+
+
+async def set_pr_status(client: AsyncWebClient, channel_id: str, status: str) -> SlackCodeResult:
+    """Set the channel's PR status. Thin wrapper over set_properties.
+
+    Valid status values (case-sensitive):
+    - "open": Ready for review
+    - "draft": Open PRs are drafts
+    - "merged": Work merged, no open PRs
+    - "closed": All PRs closed without merging
+    - "blocked": Open but needs user action
+    - "": Clears the status
+
+    When rolling up multiple PRs, recommended priority order:
+    blocked > open > draft > merged > closed
+    """
+    return await set_properties(client, channel_id, pr_status=status)
+
+
+def extract_pr_key(pr_url: str) -> str | None:
+    """Extract a view_key from a GitHub PR URL.
+
+    Returns "owner/repo#number" for valid github.com pull request URLs,
+    or None if the URL doesn't match the expected format.
+
+    Example: "https://github.com/acme/web-app/pull/123" → "acme/web-app#123"
+    """
+    if not pr_url:
+        return None
+    m = re.match(r'https://github\.com/([\w.-]+)/([\w.-]+)/pull/(\d+)', pr_url)
+    return f"{m.group(1)}/{m.group(2)}#{m.group(3)}" if m else None
 
 
 def _clean_summary_message(sm: dict[str, Any]) -> dict[str, str]:
@@ -380,6 +424,52 @@ async def set_view(
         params["base_branch"] = base_branch
     if head_branch is not None:
         params["head_branch"] = head_branch
+    return await _call(client, "agents.conversations.setView", **params)
+
+
+async def set_pr_view(
+    client: AsyncWebClient,
+    channel_id: str,
+    *,
+    pr_url: str,
+    view_key: str | None = None,
+    name: str | None = None,
+) -> SlackCodeResult:
+    """Create a PR tab showing a GitHub pull request (agents.conversations.setView type:pull_request).
+
+    PR tabs display a live GitHub pull request in the channel, fetched from GitHub
+    using each viewer's connected GitHub account. Requirements (all must be true):
+    - Slack Code GitHub App installed on the GitHub organization
+    - Installation approved in Slack admin dashboard (Feature Access > Slack Code)
+    - Viewer has connected their GitHub account in Slack
+    - Viewer has permission to use GitHub in Slack Code (admin-configured)
+
+    Until the GitHub App is approved, setView returns `github_not_connected` warning.
+    The view still saves, but callers should send a diff view as fallback when this
+    warning is returned.
+
+    `pr_url` must be a github.com pull request URL: https://github.com/<owner>/<repo>/pull/<number>.
+    Only github.com is supported (no GitHub Enterprise Server, GitLab, or Bitbucket).
+
+    `view_key` should be unique and stable (e.g. "owner/repo#123") — keep it for
+    the life of the pull request. `name` sets the tab label.
+
+    Maximum 10 pull_request views per channel (separate from the 5-view limit for
+    other types). Returns too_many_pull_request_views when the limit is hit.
+    """
+    if not pr_url or not re.match(r'https://github\.com/[\w.-]+/[\w.-]+/pull/\d+$', pr_url):
+        return SlackCodeResult(ok=False, error="invalid_pr_url: must be a github.com pull request URL")
+
+    params: dict[str, Any] = {
+        "channel_id": channel_id,
+        "type": "pull_request",
+        "pr_url": pr_url,
+    }
+    if view_key:
+        params["view_key"] = view_key
+    if name:
+        params["name"] = name
+
     return await _call(client, "agents.conversations.setView", **params)
 
 

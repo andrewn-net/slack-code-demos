@@ -91,6 +91,11 @@ it's there.
 - **Slack Code is a beta.** It needs the SE's workspace to have it enabled for
   their app. Without it, the bot degrades to a normal thread reply — say so
   rather than implying it's broken.
+- **PR tabs are opt-in.** Scenarios default to diffs (fake but perfect, self-contained).
+  To show a real GitHub pull request instead, set `USE_PR_TABS=True` and
+  `REAL_PR_URL` in the scenario — but this requires GitHub App setup (see
+  `docs/pr-tabs-setup.md`). PR tabs degrade gracefully to diffs if GitHub isn't
+  connected. When the SE asks about "showing a real PR", mention this hybrid approach.
 - **Run live steps in the SE's own Terminal**, not sandboxed Bash or a nested
   session: `pip install` (PyPI is often blocked in-sandbox), `run.sh`, and
   `qa.py --vet-questions` (host OAuth vars leak into nested sessions → "Not
