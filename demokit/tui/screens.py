@@ -20,7 +20,7 @@ from textual.widget import Widget
 from textual.widgets import Button, Checkbox, Input, Markdown, OptionList, RadioButton, RadioSet, RichLog, Static
 from textual.widgets.option_list import Option
 
-from demokit import actions, health, personas, routing, trash
+from demokit import actions, github, health, personas, routing, trash
 from demokit.manifest import Demo
 from demokit.tui import palette as pal
 
@@ -561,3 +561,114 @@ class BotSettingsScreen(Sheet):
     @on(Button.Pressed, "#no")
     def _no(self) -> None:
         self.dismiss(None)
+
+
+class GitHubSetupScreen(Sheet):
+    """Make the repo + draft PR behind a demo's PR tab, reusing whatever already
+    exists. Dismisses True once the PR tab is on, None otherwise."""
+
+    def __init__(self, demo: Demo, state: github.RepoState):
+        super().__init__()
+        self.demo, self.state = demo, state
+        self.busy = self.done = False
+        # A demo that already has its PR: reset that PR's code in place, no account to pick.
+        self.reset = bool(state.exists and state.pr_url and state.owner)
+
+    def compose(self) -> ComposeResult:
+        with Vertical(classes="sheet wide"):
+            yield Static(f"GitHub PR tab: {self.demo.name}", classes="sheet-title")
+            if self.reset:
+                yield Static(f"Puts the code in {self.state.owner}/{self.state.repo} PR #{self.state.pr_number} back "
+                             "to the demo's original two commits (the first version and the fix). Anything "
+                             "else pushed to the PR's branch is replaced. The PR's open/closed state and its "
+                             "comments aren't changed.", classes="sheet-body")
+            else:
+                yield Static("Puts this demo's code in a public GitHub repo: the starting files on the main branch, "
+                             "and a draft PR with two commits, the first version and the fix. An existing repo or "
+                             "PR is reused; the PR's branch is rewritten to match the demo.", classes="sheet-body")
+                yield Static("Create it under (the Slack Code GitHub App must be installed on this org)",
+                             classes="section-label")
+                yield Vertical(Static(Text("Looking up your GitHub accounts…", style=MUTED)), id="owner-box")
+            yield RichLog(id="gh-log", wrap=True, markup=False, classes="output-log")
+            yield Static("", id="gh-status")
+            yield self.buttons(Button("Cancel", id="no", compact=True),
+                               Button("Reset code" if self.reset else "Create", id="yes", compact=True,
+                                      variant="primary", disabled=not self.reset))
+
+    def on_mount(self) -> None:
+        self.query_one("#gh-log").display = False
+        if not self.reset:
+            self._load_owners()
+
+    def _owner_set(self) -> RadioSet | None:
+        return None if self.reset else self.query_one("#owner-set", RadioSet)
+
+    @work(thread=True)
+    def _load_owners(self) -> None:
+        orgs, me = github.list_orgs(), github.login()
+        self.app.call_from_thread(self._show_owners, orgs + ([me] if me else []), me)
+
+    async def _show_owners(self, owners: list[str], me: str | None) -> None:
+        box = self.query_one("#owner-box", Vertical)
+        await box.remove_children()
+        if not owners:
+            await box.mount(Static(Text("Couldn't reach GitHub. Check your connection and try again.", style=DANGER)))
+            return
+        # The Slack Code GitHub App installs on organizations, so an org comes first.
+        dots = [Dot(Text(o).append(f"/{self.state.repo}", style=MUTED)
+                    .append("   personal account: PR tabs need an org" if o == me else "   organization", style=MUTED),
+                    value=o == owners[0], name=o) for o in owners]
+        await box.mount(RadioSet(*dots, id="owner-set"))
+        self.query_one("#yes", Button).disabled = False
+
+    def _log(self, line: str, style: str = "") -> None:
+        self.query_one("#gh-log", RichLog).write(Text(line, style=style))
+
+    @on(Button.Pressed, "#yes")
+    def _yes(self) -> None:
+        if self.done:
+            self.dismiss(True)
+            return
+        owners = self._owner_set()
+        owner = self.state.owner if owners is None else getattr(owners.pressed_button, "name", None)
+        if self.busy or not owner:
+            return
+        self.busy = True
+        if owners is not None:
+            owners.disabled = True
+        self.query_one("#gh-log").display = True
+        self.query_one("#yes", Button).disabled = True
+        self.query_one("#no", Button).disabled = True
+        self.query_one("#gh-status", Static).update(Text("Working on it…", style=ACCENT))
+        self._create(owner)
+
+    @work(thread=True)
+    def _create(self, owner: str) -> None:
+        result = github.create(self.demo, owner, log=lambda m: self.app.call_from_thread(self._log, f"• {m}"))
+        self.app.call_from_thread(self._finished, result)
+
+    def _finished(self, result: github.SetupResult) -> None:
+        self.busy = False
+        status, yes, no = self.query_one("#gh-status", Static), self.query_one("#yes", Button), self.query_one("#no", Button)
+        no.disabled = False
+        if result.ok:
+            self.done = True
+            self._log(f"PR: {result.pr_url}", ACCENT)
+            same = self.reset and result.pr_url == self.state.pr_url and self.state.connected
+            status.update(Text("✓ Done. New code channels show the reset PR; no restart needed." if same
+                               else "✓ Done. Restart the bot so the demo picks up the PR tab.", style=GOOD))
+            yes.label, yes.disabled, no.display = "Done", False, False
+        else:
+            self._log(f"✗ {result.error}", DANGER)
+            status.update(Text("✗ Stopped. The line above says why; fix it and press Try again.", style=DANGER))
+            yes.label, yes.disabled = "Try again", False
+            if (owners := self._owner_set()) is not None:
+                owners.disabled = False
+
+    @on(Button.Pressed, "#no")
+    def _no(self) -> None:
+        self.action_cancel()
+
+    def action_cancel(self) -> None:
+        if not self.busy:
+            self.dismiss(True if self.done else None)
