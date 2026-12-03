@@ -41,6 +41,19 @@ CHECK_LABEL = "quality"
 # publishes the artifacts named here (and always publishes the diff).
 ARTIFACTS = {"diff", "preview", "dashboard"}
 
+# --- PR tabs (optional) -------------------------------------------------------
+# To show a REAL GitHub pull request instead of a diff, set USE_PR_TABS=True and
+# REAL_PR_URL to a live github.com PR. Requires:
+#   - Slack Code GitHub App installed on the GitHub org
+#   - Installation approved in Slack admin dashboard (Feature Access > Slack Code)
+#   - Viewer has connected GitHub account in Slack
+# Falls back gracefully to diff if GitHub isn't connected. The PR tab sits after
+# the Preview. `./demo github setup <id>` (or the demo's page in ./demo) creates
+# the repo + PR and fills these in. See docs/pr-tabs-setup.md.
+USE_PR_TABS = False
+REAL_PR_URL = None  # e.g., "https://github.com/your-demo-org/demo-repo/pull/123"
+# PR_TAB_NAME = "Checkout redesign"  # the PR tab's label; setup fills in the PR's title. Default "PR #n".
+
 # --- Routing ------------------------------------------------------------------
 # The @-mention phrases that open THIS story's code channel. Lower
 # ROUTE_PRIORITY is matched first (see scenarios.route_scenario): a customer
