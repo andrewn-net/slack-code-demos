@@ -95,4 +95,11 @@ label   = "Post backstory to #acme-checkout"
 run     = ["channels/seed_acme_checkout_redesign.py", "--create"]
 options = [{ flag = "--invite", label = "Also invite the real cast to the channel" }]
 repeat_warning = "It posts a second copy of the thread if the old one is still there."
+
+[[actions]]
+id      = "preview-backstory"
+label   = "Preview"
+note    = "Shows the thread Post backstory would post. Nothing in Slack changes."
+run     = ["channels/seed_acme_checkout_redesign.py", "--dry-run"]
+preview = true
 ```

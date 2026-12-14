@@ -57,6 +57,7 @@ every phrase that opens it:
 
 ```bash
 ./demo                                   # the demo manager (terminal UI)
+./demo web                               # the same manager in your browser
 ./demo run <demo-id> post-backstory      # or the same thing as one command
 SLACK_CODE_ENABLED=1 ./run.sh            # or launch the bot without the manager
 ```

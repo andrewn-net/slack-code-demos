@@ -18,3 +18,10 @@ options = [
   { flag = "--invite", label = "Also invite the cast" },
 ]
 repeat_warning = "It posts a second copy of the thread if the old one is still there."
+
+[[actions]]
+id      = "preview-backstory"
+label   = "Preview"
+note    = "Shows the thread Post backstory would post, in a window here. Nothing in Slack changes."
+run     = ["channels/seed_welloguard_redesign.py", "--dry-run"]
+preview = true

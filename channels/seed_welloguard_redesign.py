@@ -12,6 +12,7 @@ swap them for your story.
 Usage (from repo root, after SETUP.md):
     .venv/bin/python channels/seed_welloguard_redesign.py --create
     .venv/bin/python channels/seed_welloguard_redesign.py --channel C0XXXXXXXX
+    .venv/bin/python channels/seed_welloguard_redesign.py --dry-run      # print it, post nothing
 """
 from __future__ import annotations
 
@@ -108,7 +109,12 @@ def main() -> None:
         "own. Turn it on only if the CAST email stems match real users in your org; "
         "any that don't resolve are skipped silently.",
     )
+    ap.add_argument("--dry-run", action="store_true", help="Print the thread it would post; change nothing in Slack.")
     args = ap.parse_args()
+    if args.dry_run:
+        from demokit.seed_preview import print_preview
+        print_preview(CHANNEL_NAME, MESSAGES, also=["With “Also invite the cast”, it also adds the cast to the channel."])
+        return
 
     client = app_client()
     tokens = load_tokens()
