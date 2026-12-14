@@ -89,8 +89,8 @@ clone → demo → teardown lifecycle.
 
 ## 🎛️ 1. The demo manager
 
-Run `./demo` for the full-screen app, or `./demo <command>` for the same
-features on the command line.
+Run `./demo` for the full-screen app, `./demo web` for the same app in your
+browser, or `./demo <command>` for the same features on the command line.
 
 ```
 ┌─ SLACK CODE DEMOS ─────────────────────────────────── ● Bot on  More…        ┐

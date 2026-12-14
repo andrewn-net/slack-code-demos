@@ -217,10 +217,13 @@ demo's start with `demos/custom/<id>/`:
   the SE types at each beat, what appears, what to say) and list it as
   `{ label = "Talk track", path = "<repo-relative path>" }`. Markdown docs open
   in a reader inside `./demo`, so the SE can follow it there;
-- one `[[actions]]` entry: `id = "post-backstory"`, `run =
+- two `[[actions]]` entries. First `id = "post-backstory"`, `run =
   ["channels/seed_<slug>.py", "--create"]`, the `--invite` option ONLY if the SE
   opted into roster invites, and a `repeat_warning` that a second run posts a
-  second copy of the thread.
+  second copy of the thread. Then `id = "preview-backstory"`, `label =
+  "Preview"`, `run = ["channels/seed_<slug>.py", "--dry-run"]`, `preview =
+  true`, so the SE can read the thread before posting it. Keep the reference
+  seed's `--dry-run` branch (it calls `demokit.seed_preview.print_preview`).
 
 ## Step 8 — Verify
 

@@ -1,0 +1,77 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Slack Code Demos</title>
+<link rel="stylesheet" href="/static/app.css">
+<script>
+  // Set the theme before the page paints, so dark mode never flashes white.
+  (function () {
+    var t = localStorage.theme || "system";
+    if (t === "dark" || (t === "system" && matchMedia("(prefers-color-scheme: dark)").matches)) document.documentElement.classList.add("dark");
+  })();
+</script>
+</head>
+<body>
+<div id="shell">
+  <nav id="sidebar" aria-label="Demos">
+    <div id="brand" role="img" aria-label="Slack Code Demos" title="Slack Code Demos">
+      <pre class="ascii" aria-hidden="true"><span class="word"><b>███████</b><s>╗</s><b>██</b><s>╗      </s><b>█████</b><s>╗  </s><b>██████</b><s>╗</s><b>██</b><s>╗  </s><b>██</b><s>╗</s>
+<b>██</b><s>╔════╝</s><b>██</b><s>║     </s><b>██</b><s>╔══</s><b>██</b><s>╗</s><b>██</b><s>╔════╝</s><b>██</b><s>║ </s><b>██</b><s>╔╝</s>
+<b>███████</b><s>╗</s><b>██</b><s>║     </s><b>███████</b><s>║</s><b>██</b><s>║     </s><b>█████</b><s>╔╝</s>
+<s>╚════</s><b>██</b><s>║</s><b>██</b><s>║     </s><b>██</b><s>╔══</s><b>██</b><s>║</s><b>██</b><s>║     </s><b>██</b><s>╔═</s><b>██</b><s>╗</s>
+<b>███████</b><s>║</s><b>███████</b><s>╗</s><b>██</b><s>║  </s><b>██</b><s>║╚</s><b>██████</b><s>╗</s><b>██</b><s>║  </s><b>██</b><s>╗</s>
+<s>╚══════╝╚══════╝╚═╝  ╚═╝ ╚═════╝╚═╝  ╚═╝</s></span><span class="word"> <b>██████</b><s>╗ </s><b>██████</b><s>╗ </s><b>██████</b><s>╗ </s><b>███████</b><s>╗</s>
+<b>██</b><s>╔════╝</s><b>██</b><s>╔═══</s><b>██</b><s>╗</s><b>██</b><s>╔══</s><b>██</b><s>╗</s><b>██</b><s>╔════╝</s>
+<b>██</b><s>║     </s><b>██</b><s>║   </s><b>██</b><s>║</s><b>██</b><s>║  </s><b>██</b><s>║</s><b>█████</b><s>╗</s>
+<b>██</b><s>║     </s><b>██</b><s>║   </s><b>██</b><s>║</s><b>██</b><s>║  </s><b>██</b><s>║</s><b>██</b><s>╔══╝</s>
+<s>╚</s><b>██████</b><s>╗╚</s><b>██████</b><s>╔╝</s><b>██████</b><s>╔╝</s><b>███████</b><s>╗</s>
+<s> ╚═════╝ ╚═════╝ ╚═════╝ ╚══════╝</s></span><span class="word"><b>██████</b><s>╗ </s><b>███████</b><s>╗</s><b>███</b><s>╗   </s><b>███</b><s>╗ </s><b>██████</b><s>╗ </s><b>███████</b><s>╗</s>
+<b>██</b><s>╔══</s><b>██</b><s>╗</s><b>██</b><s>╔════╝</s><b>████</b><s>╗ </s><b>████</b><s>║</s><b>██</b><s>╔═══</s><b>██</b><s>╗</s><b>██</b><s>╔════╝</s>
+<b>██</b><s>║  </s><b>██</b><s>║</s><b>█████</b><s>╗  </s><b>██</b><s>╔</s><b>████</b><s>╔</s><b>██</b><s>║</s><b>██</b><s>║   </s><b>██</b><s>║</s><b>███████</b><s>╗</s>
+<b>██</b><s>║  </s><b>██</b><s>║</s><b>██</b><s>╔══╝  </s><b>██</b><s>║╚</s><b>██</b><s>╔╝</s><b>██</b><s>║</s><b>██</b><s>║   </s><b>██</b><s>║╚════</s><b>██</b><s>║</s>
+<b>██████</b><s>╔╝</s><b>███████</b><s>╗</s><b>██</b><s>║ ╚═╝ </s><b>██</b><s>║╚</s><b>██████</b><s>╔╝</s><b>███████</b><s>║</s>
+<s>╚═════╝ ╚══════╝╚═╝     ╚═╝ ╚═════╝ ╚══════╝</s></span></pre>
+    </div>
+    <button id="new-demo" type="button" class="new-row" title="Opens Claude Code in a new Terminal window, which interviews you and builds the demo">
+      <span class="new-text"><span class="new-title">New demo</span><span class="new-sub">Opens in Claude Code</span></span>
+    </button>
+    <div id="demo-list"></div>
+    <button id="trash-row" type="button" class="trash-row" hidden></button>
+  </nav>
+
+  <div id="panel">
+    <header id="topbar">
+      <span id="bot-status" aria-live="polite"></span>
+      <button id="bot-toggle" type="button" class="btn small"></button>
+      <div class="top-actions">
+        <button id="activity-toggle" type="button" class="btn ghost" title="What's happened, and the bot's log">Activity</button>
+        <button id="settings" type="button" class="btn ghost" title="Persona, features and setup checks">Settings</button>
+        <span class="toolbar-sep" aria-hidden="true"></span>
+        <button id="theme-toggle" type="button" class="btn ghost icon-only"></button>
+      </div>
+    </header>
+
+    <main id="page" tabindex="-1"></main>
+
+    <section id="activity" hidden aria-label="Activity">
+      <div class="activity-bar">
+        <div class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="log" aria-selected="true">Activity</button>
+          <button type="button" role="tab" data-tab="bot" aria-selected="false">Bot log</button>
+        </div>
+        <button type="button" class="link" id="activity-close">Close</button>
+      </div>
+      <div id="activity-log" class="log" role="tabpanel"></div>
+      <div id="bot-log" class="log" role="tabpanel" hidden></div>
+    </section>
+  </div>
+</div>
+
+<div id="toasts" aria-live="polite"></div>
+<dialog id="dialog"></dialog>
+
+<script src="/static/app.js"></script>
+</body>
+</html>

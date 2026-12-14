@@ -191,6 +191,13 @@ def cmd_persona(args) -> int:
             sys.exit(f"[demo] {e}")
         print(f"[demo] Created personas/{p.slug}.md. Switch to it with: ./demo persona use {p.slug}")
         return 0
+    if args.persona_cmd == "delete":
+        try:
+            dest = personas.delete(args.slug)
+        except (KeyError, ValueError) as e:
+            sys.exit(f"[demo] {e}")
+        print(f"[demo] Deleted personas/{args.slug}.md (a copy is in {dest.relative_to(personas.ROOT)}).")
+        return 0
     for p in personas.list_personas():
         mark = "●" if cur and cur.matches(p) else ("◐" if cur and cur.slug == p.slug else " ")
         print(f"  {mark} {p.slug:<20} appears in Slack as {p.slack_name}")
@@ -258,9 +265,15 @@ def cmd_github(args) -> int:
     return 0
 
 
+def cmd_web(args) -> int:
+    from demokit.web import launch
+    return launch(port=args.port, open_browser=not args.no_browser)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="./demo", description="Manage your Slack Code demos. "
-                                "Run ./demo with no command for the terminal UI.")
+                                "Run ./demo with no command for the terminal UI, "
+                                "or ./demo web for the same thing in your browser.")
     sub = p.add_subparsers(dest="cmd", metavar="<command>")
     sub.add_parser("list", help="list demos").set_defaults(fn=cmd_list)
     s = sub.add_parser("show", help="details, actions and health for one demo")
@@ -288,17 +301,23 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("restore", help="bring a deleted demo back")
     s.add_argument("entry", help="the name shown by ./demo trash")
     s.set_defaults(fn=cmd_restore)
+    s = sub.add_parser("web", help="open the demo manager in your browser instead of the terminal")
+    s.add_argument("--port", type=int, default=8765, help="where to serve it (default 8765)")
+    s.add_argument("--no-browser", action="store_true", help="don't open a browser tab")
+    s.set_defaults(fn=cmd_web)
     sub.add_parser("check", help="check this machine's setup and every demo").set_defaults(fn=cmd_check)
     sub.add_parser("self-test", help="run qa.py --self-test and record the result").set_defaults(fn=cmd_self_test)
-    s = sub.add_parser("persona", help="which AI agent the bot presents as (list / use / new)")
+    s = sub.add_parser("persona", help="which AI agent the bot presents as (list / use / new / delete)")
     s.set_defaults(fn=cmd_persona, persona_cmd=None)
-    psub = s.add_subparsers(dest="persona_cmd", metavar="<list|use|new>")
+    psub = s.add_subparsers(dest="persona_cmd", metavar="<list|use|new|delete>")
     psub.add_parser("list", help="list personas (default)")
     u = psub.add_parser("use", help="switch the bot to a persona")
     u.add_argument("slug")
     n = psub.add_parser("new", help="create a persona from the Claude one")
     n.add_argument("name", help='e.g. "GitHub Copilot"')
     n.add_argument("--maker", required=True, help='who makes it, e.g. "GitHub"')
+    x = psub.add_parser("delete", help="delete a persona (kept in .trash/personas/)")
+    x.add_argument("slug")
     # GitHub: the optional real PR behind a demo's PR tab.
     s = sub.add_parser("github", help="set up GitHub repos/PRs for PR tabs (check / setup / list)")
     s.set_defaults(fn=cmd_github, github_cmd=None)

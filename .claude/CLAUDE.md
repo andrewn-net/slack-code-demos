@@ -34,7 +34,9 @@ At the start of a session, check whether `tokens.json` exists:
 
 Every demo is a manifest in `demos/<id>.toml`, or `demos/custom/<id>/demo.toml`
 for a private one (see `demos/README.md`), tying its scenarios, seed scripts,
-docs and assets together. `./demo` is the SE's terminal UI over them;
+docs and assets together. `./demo` is the SE's terminal UI over them, and
+`./demo web` the same UI in their browser (a local server on 127.0.0.1 that
+they run in their own Terminal; it stops the bot when they quit it);
 `./demo <command>` is the same thing for you: `list`, `show <id>`,
 `run <id> <action>`, `route "<phrase>"`, `hide`/`unhide`, `delete` (restorable,
 to `.trash/`), `trash`, `restore`, `check`. Use it to answer "what demos do I

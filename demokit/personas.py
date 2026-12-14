@@ -121,6 +121,27 @@ def create(name: str, maker: str, root: Path = ROOT) -> Persona:
     return _read(dest)
 
 
+def delete(slug: str, root: Path = ROOT) -> Path:
+    """Move a persona's file to ``.trash/personas/`` (kept, in case it was a
+    slip). The built-in one, which new personas are copied from, and the one
+    the bot uses now can't be deleted."""
+    import time
+
+    persona = get(slug, root)
+    if persona is None:
+        raise KeyError(f"no persona {slug!r} in personas/")
+    if slug == DEFAULT_PERSONA:
+        raise ValueError(f"{persona.slack_name} is built in (new personas are copied from it), so it stays")
+    cur = current(root)
+    if cur and cur.slug == slug:
+        raise ValueError(f"the bot is {persona.slack_name} right now. Switch to another persona first")
+    dest_dir = root / ".trash" / "personas"
+    dest_dir.mkdir(parents=True, exist_ok=True)
+    dest = dest_dir / f"{time.strftime('%Y%m%d-%H%M%S')}-{slug}.md"
+    (_dir(root) / f"{slug}.md").rename(dest)
+    return dest
+
+
 def app_settings_url(app_id: str) -> str:
     """Where the SE uploads the app's picture (Slack has no API for it)."""
     return f"https://api.slack.com/apps/{app_id}/general"
